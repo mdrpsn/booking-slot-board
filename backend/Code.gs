@@ -2,14 +2,16 @@
  * Booking slot backend: Google Apps Script bound to a Google Sheet.
  * Run setup() once from the editor, then Deploy > Web app (see ../README.md).
  *
- * One row per booking in the Bookings tab, keyed by "YYYY-MM-DD|TIME_SLOT".
- * Booking lifecycle: PENDING (15 min hold, no receipt) -> SUBMITTED (receipt uploaded) -> APPROVED (slot Booked)
- *                    PENDING or SUBMITTED -> REJECTED (slot free again, row kept for the owner's records)
- *                    A PENDING hold with no receipt after holdMinutes is deleted, freeing the slot.
- * A slot is taken while any row with its key is PENDING, SUBMITTED or APPROVED.
+ * One row per booking in the Bookings tab, keyed by "YYYY-MM-DD|START_TIME" (several rows can share a key).
+ * Booking lifecycle: PENDING (request, no receipt yet) -> SUBMITTED (receipt uploaded) -> APPROVED (booked)
+ *                    PENDING or SUBMITTED -> REJECTED (row kept for the owner's records)
+ *                    A PENDING request with no receipt after holdMinutes is deleted.
+ * Capacity: any number of customers may request the same time. At most `capacity` APPROVED bookings may
+ * overlap at any moment (each booking runs from its start time for its service's duration). reserve refuses a
+ * time that approved bookings already fill, and approve refuses to go over capacity. Both run under the lock.
  */
 
-var COLS = ['Key', 'BookingId', 'CreatedAt', 'Date', 'Time', 'ServiceId', 'Service', 'Price', 'Deposit',
+var COLS = ['Key', 'BookingId', 'CreatedAt', 'Date', 'Time', 'Start', 'Duration', 'ServiceId', 'Service', 'Price', 'Deposit',
   'Name', 'Mobile', 'Status', 'ExpiresAt', 'ProofUrl', 'ProofAt', 'DecidedAt', 'Token'];
 var C = {}; COLS.forEach(function (c, i) { C[c] = i; });
 var ACTIVE = { PENDING: 1, SUBMITTED: 1, APPROVED: 1 };
@@ -21,11 +23,14 @@ var DEFAULTS = [
   ['status', 'OPEN'],
   ['daysAhead', 7],
   ['holdMinutes', 15],
-  ['timeSlots', JSON.stringify(['9:00 AM', '10:30 AM', '12:00 PM', '1:30 PM', '3:00 PM', '4:30 PM', '6:00 PM'])],
+  ['openStart', '9:00 AM'],
+  ['openEnd', '7:00 PM'],
+  ['timeStep', 30],
+  ['capacity', 2],
   ['services', JSON.stringify([
-    { id: 'cut', name: 'Signature Haircut and Blow Dry', price: 850, deposit: 200 },
-    { id: 'gel', name: 'Gel Manicure and Pedicure', price: 1200, deposit: 300 },
-    { id: 'massage', name: 'Hilot Massage (90 min)', price: 1800, deposit: 500 },
+    { id: 'cut', name: 'Signature Haircut and Blow Dry', duration: 60, price: 850, deposit: 200 },
+    { id: 'gel', name: 'Gel Manicure and Pedicure', duration: 90, price: 1200, deposit: 300 },
+    { id: 'massage', name: 'Hilot Massage', duration: 90, price: 1800, deposit: 500 },
   ])],
 ];
 
@@ -38,7 +43,7 @@ function setup() {
     cfg.getRange(2, 1, DEFAULTS.length, 2).setValues(DEFAULTS.map(function (r) { return [r[0], String(r[1])]; }));
   }
   // Every Bookings cell is plain text: stops Sheets turning dates, times and 0917... numbers into something else.
-  sheet_('Bookings', COLS).getRange('A:Q').setNumberFormat('@');
+  sheet_('Bookings', COLS).getRange('A:S').setNumberFormat('@');
   var props = PropertiesService.getScriptProperties();
   if (!props.getProperty('ADMIN_PIN')) props.setProperty('ADMIN_PIN', String(Math.floor(100000 + Math.random() * 900000)));
   if (!props.getProperty('PROOF_FOLDER_ID')) props.setProperty('PROOF_FOLDER_ID', DriveApp.createFolder('Booking deposit receipts').getId());
@@ -147,14 +152,17 @@ function setConfig_(key, value) {
 
 function parseJson_(s, fallback) { try { return JSON.parse(s); } catch (e) { return fallback; } }
 
-/** Booking rules in the exact shape web/api.js rules() builds, so the admin page can compare them. */
+/** Booking rules in the exact shape (and key order) web/api.js rules() builds, so the admin page can compare them. */
 function rules_(cfg) {
   return {
     businessName: String(cfg.businessName || ''),
     services: (parseJson_(cfg.services, []) || []).map(function (s) {
-      return { id: String(s.id), name: String(s.name), price: Number(s.price), deposit: Number(s.deposit) };
+      return { id: String(s.id), name: String(s.name), duration: Number(s.duration), price: Number(s.price), deposit: Number(s.deposit) };
     }),
-    timeSlots: (parseJson_(cfg.timeSlots, []) || []).map(String),
+    openStart: cell_(cfg.openStart || '9:00 AM', 'Asia/Manila', 'h:mm a'),
+    openEnd: cell_(cfg.openEnd || '7:00 PM', 'Asia/Manila', 'h:mm a'),
+    timeStep: Number(cfg.timeStep) || 30,
+    capacity: Math.max(1, Number(cfg.capacity) || 1),
     daysAhead: Number(cfg.daysAhead) || 7,
     holdMinutes: Number(cfg.holdMinutes) || 15,
     timezone: String(cfg.timezone || 'Asia/Manila'),
@@ -169,10 +177,35 @@ function addDays_(ymd, n) {
   var a = ymd.split('-').map(Number);
   return new Date(Date.UTC(a[0], a[1] - 1, a[2] + n)).toISOString().slice(0, 10);
 }
-function slotMinutes_(label) {
-  var m = /(\d{1,2}):(\d{2})\s*([AP])\.?M\.?/i.exec(String(label));
+/** "1:30 PM" -> 810, or null. */
+function toMinutes_(label) {
+  var m = /^\s*(\d{1,2}):(\d{2})\s*([AP])\.?M\.?\s*$/i.exec(String(label));
   if (!m) return null;
   return (Number(m[1]) % 12 + (m[3].toUpperCase() === 'P' ? 12 : 0)) * 60 + Number(m[2]);
+}
+/** 810 -> "1:30 PM" (same format as web/api.js fmtTime). */
+function fmtTime_(min) {
+  var h = Math.floor(min / 60), m = min % 60;
+  return ((h + 11) % 12 + 1) + ':' + (m < 10 ? '0' : '') + m + ' ' + (h < 12 ? 'AM' : 'PM');
+}
+/** Start times a service of this length can begin at: on the step grid, finishing by closing time. */
+function startTimes_(R, duration) {
+  var open = toMinutes_(R.openStart), close = toMinutes_(R.openEnd), out = [];
+  for (var t = open; t + duration <= close; t += R.timeStep) out.push(t);
+  return out;
+}
+/** Most bookings running at the same moment inside [s, e) on date. items: [{ id, d, s, m }] */
+function peak_(items, date, s, e, skipId) {
+  var on = items.filter(function (x) { return x.d === date && (skipId == null || x.id !== skipId) && x.s < e && s < x.s + x.m; });
+  var pts = [s].concat(on.map(function (x) { return x.s; }).filter(function (p) { return p > s && p < e; }));
+  return pts.reduce(function (best, p) {
+    return Math.max(best, on.filter(function (x) { return x.s <= p && p < x.s + x.m; }).length);
+  }, 0);
+}
+function interval_(b) { return { id: b.BookingId, d: b.Date, s: Number(b.Start), m: Number(b.Duration) }; }
+function approvedPeak_(list, b) {
+  var s = Number(b.Start);
+  return peak_(list.filter(function (x) { return x.Status === 'APPROVED'; }).map(interval_), b.Date, s, s + Number(b.Duration), b.BookingId);
 }
 
 // ---------- bookings data ----------
@@ -227,7 +260,7 @@ function normMobile_(m) {
 
 /** What a customer may see about their own booking: no name, no number, no receipt. */
 function publicView_(b) {
-  return { ok: true, bookingId: b.BookingId, date: b.Date, time: b.Time, service: b.Service, price: Number(b.Price),
+  return { ok: true, bookingId: b.BookingId, date: b.Date, time: b.Time, duration: Number(b.Duration), service: b.Service, price: Number(b.Price),
     deposit: Number(b.Deposit), status: b.Status, expiresAt: b.ExpiresAt, now: new Date().toISOString() };
 }
 
@@ -239,14 +272,13 @@ function findByToken_(list, token) {
 
 // ---------- public actions ----------
 
-/** Public board: only slot keys and a status word. Never names, numbers or receipts. */
+/** Public board: start, length and approved flag of each active booking. Never names, numbers or receipts. */
 function board_() {
-  var cfg = getConfig_(), tz = rules_(cfg).timezone, t = today_(tz), slots = {};
-  sweepExpired_(tz).forEach(function (b) {
-    if (!ACTIVE[b.Status] || b.Date < t) return;
-    slots[b.Key] = b.Status === 'APPROVED' ? 'BOOKED' : b.Status === 'SUBMITTED' ? 'REVIEW' : 'HOLD';
+  var R = rules_(getConfig_()), t = today_(R.timezone);
+  var busy = sweepExpired_(R.timezone).filter(function (b) { return ACTIVE[b.Status] && b.Date >= t; }).map(function (b) {
+    return { d: b.Date, s: Number(b.Start), m: Number(b.Duration), a: b.Status === 'APPROVED' ? 1 : 0 };
   });
-  return { ok: true, slots: slots };
+  return { ok: true, capacity: R.capacity, busy: busy };
 }
 
 function booking_(p) {
@@ -273,12 +305,13 @@ function reserve_(p) {
 
   var svc = R.services.filter(function (s) { return s.id === String(p.serviceId); })[0];
   if (!svc) throw new Error('Please choose a service.');
-  var date = clean_(p.date, 10), time = clean_(p.time, 40), t = today_(tz);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < t || date > addDays_(t, R.daysAhead - 1) || R.timeSlots.indexOf(time) < 0) {
+  var date = clean_(p.date, 10), start = toMinutes_(clean_(p.time, 12)), t = today_(tz);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < t || date > addDays_(t, R.daysAhead - 1) || start === null ||
+      startTimes_(R, svc.duration).indexOf(start) < 0) {
     throw new Error('That date or time is not offered.');
   }
-  var mins = slotMinutes_(time);
-  if (date === t && mins !== null && mins <= nowMinutes_(tz)) throw new Error('That time has already passed. Please pick another slot.');
+  var time = fmtTime_(start);
+  if (date === t && start <= nowMinutes_(tz)) throw new Error('That time has already passed. Please pick another time.');
 
   var name = clean_(p.name, 60), mobile = normMobile_(p.mobile);
   if (name.length < 2) throw new Error('Please enter your name.');
@@ -287,16 +320,16 @@ function reserve_(p) {
   if (open.length >= 2) throw new Error('You already have 2 bookings waiting for payment or review. Please finish those first.');
 
   var key = date + '|' + time;
-  // Recheck under the script lock: two people tapping the same slot get one hold and one "just taken".
-  if (list.some(function (b) { return b.Key === key && ACTIVE[b.Status]; })) {
-    return { ok: false, taken: true, error: 'Sorry, ' + time + ' was just taken. Please pick another slot.' };
+  // Checked under the script lock: a time that approved bookings already fill can't be requested.
+  if (approvedPeak_(list, { BookingId: '', Date: date, Start: start, Duration: svc.duration }) >= R.capacity) {
+    return { ok: false, full: true, error: 'Sorry, ' + time + ' is now fully booked. Please pick another time.' };
   }
 
   // Leading letter: an all-digit id would be stored by Sheets as a number and never match on lookup.
   var id = 'B' + Utilities.getUuid().replace(/-/g, '').slice(0, 9).toUpperCase();
   var expires = new Date(Date.now() + R.holdMinutes * 60000).toISOString();
   var sh = bookingsSheet_(), row = sh.getLastRow() + 1;
-  var values = [key, id, new Date().toISOString(), date, time, svc.id, svc.name, svc.price, svc.deposit,
+  var values = [key, id, new Date().toISOString(), date, time, start, svc.duration, svc.id, svc.name, svc.price, svc.deposit,
     name, mobile, 'PENDING', expires, '', '', '', token];
   // Text format first, or Sheets turns 2026-12-18 into a date, 9:00 AM into a time and 0917... into 917...
   sh.getRange(row, 1, 1, COLS.length).setNumberFormat('@');
@@ -329,7 +362,7 @@ function proof_(p) {
 function adminList_() {
   var cfg = getConfig_(), R = rules_(cfg);
   var bookings = sweepExpired_(R.timezone).map(function (b) {
-    return { bookingId: b.BookingId, date: b.Date, time: b.Time, service: b.Service, price: Number(b.Price), deposit: Number(b.Deposit),
+    return { bookingId: b.BookingId, date: b.Date, time: b.Time, start: Number(b.Start), duration: Number(b.Duration), service: b.Service, price: Number(b.Price), deposit: Number(b.Deposit),
       name: b.Name, mobile: b.Mobile, status: b.Status, createdAt: b.CreatedAt, expiresAt: b.ExpiresAt,
       hasProof: !!b.ProofUrl, proofLink: b.ProofUrl, decidedAt: b.DecidedAt };
   });
@@ -349,11 +382,15 @@ function adminReceipt_(p) {
 }
 
 function approve_(p) {
-  var tz = rules_(getConfig_()).timezone;
-  var b = findBooking_(sweepExpired_(tz), p.bookingId);
-  if (!b) throw new Error('Booking not found. The hold may have expired.');
+  var R = rules_(getConfig_()), list = sweepExpired_(R.timezone);
+  var b = findBooking_(list, p.bookingId);
+  if (!b) throw new Error('Booking not found. The request may have expired.');
   if (b.Status === 'APPROVED') return { ok: true };
   if (b.Status !== 'PENDING' && b.Status !== 'SUBMITTED') throw new Error('Cannot approve a booking that is ' + b.Status.toLowerCase() + '.');
+  var n = approvedPeak_(list, b);
+  if (n >= R.capacity) {
+    throw new Error('Full: ' + n + ' approved booking' + (n === 1 ? '' : 's') + ' already overlap ' + b.Time + ' (capacity ' + R.capacity + '). Reject this one or offer another time.');
+  }
   setBooking_(b, { Status: 'APPROVED', DecidedAt: new Date().toISOString() });
   return { ok: true };
 }
@@ -373,13 +410,16 @@ function reject_(p) {
 function saveRules_(p) {
   var r = p.rules || {};
   var services = (Array.isArray(r.services) ? r.services : []).map(function (s) {
-    var id = clean_(s.id, 30), name = clean_(s.name, 80), price = Number(s.price), deposit = Number(s.deposit);
-    if (!id || !name || !(price >= 0) || !(deposit >= 0)) throw new Error('Each service needs an id, a name, a price and a deposit.');
-    return { id: id, name: name, price: price, deposit: deposit };
+    var id = clean_(s.id, 30), name = clean_(s.name, 80), dur = Math.floor(Number(s.duration)), price = Number(s.price), deposit = Number(s.deposit);
+    if (!id || !name || !(dur >= 5 && dur <= 1440) || !(price >= 0) || !(deposit >= 0)) throw new Error('Each service needs an id, a name, a duration, a price and a deposit.');
+    return { id: id, name: name, duration: dur, price: price, deposit: deposit };
   });
-  var slots = (Array.isArray(r.timeSlots) ? r.timeSlots : []).map(function (t) { return clean_(t, 40); }).filter(Boolean);
+  var open = toMinutes_(r.openStart), close = toMinutes_(r.openEnd), step = Math.floor(Number(r.timeStep)), cap = Math.floor(Number(r.capacity));
   var days = Math.floor(Number(r.daysAhead)), hold = Math.floor(Number(r.holdMinutes));
-  if (!services.length || !slots.length) throw new Error('config.js needs at least one service and one time slot.');
+  if (!services.length) throw new Error('config.js needs at least one service.');
+  if (open === null || close === null || close <= open) throw new Error('OPEN_HOURS needs a start and a later end, like "9:00 AM" and "7:00 PM".');
+  if (!(step >= 5 && step <= 240)) throw new Error('TIME_STEP must be between 5 and 240 minutes.');
+  if (!(cap >= 1 && cap <= 50)) throw new Error('CAPACITY must be between 1 and 50.');
   if (!(days >= 1 && days <= 90)) throw new Error('DAYS_AHEAD must be between 1 and 90.');
   if (!(hold >= 5 && hold <= 120)) throw new Error('HOLD_MINUTES must be between 5 and 120.');
   try { Utilities.formatDate(new Date(), String(r.timezone), 'yyyy'); } catch (e) { throw new Error('Unknown timezone: ' + r.timezone); }
@@ -387,7 +427,10 @@ function saveRules_(p) {
   setConfig_('timezone', String(r.timezone));
   setConfig_('daysAhead', days);
   setConfig_('holdMinutes', hold);
-  setConfig_('timeSlots', JSON.stringify(slots));
+  setConfig_('openStart', fmtTime_(open));
+  setConfig_('openEnd', fmtTime_(close));
+  setConfig_('timeStep', step);
+  setConfig_('capacity', cap);
   setConfig_('services', JSON.stringify(services));
   return { ok: true };
 }

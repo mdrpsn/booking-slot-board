@@ -5,21 +5,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Owner admin</title>
-<meta name="theme-color" content="#F7F7F5">
+<meta name="theme-color" content="#1E352F">
 <meta name="color-scheme" content="light">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23141413'/%3E%3Ccircle cx='32' cy='32' r='12' fill='none' stroke='%23F7F7F5' stroke-width='5'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='32' fill='%231E352F'/%3E%3Ccircle cx='32' cy='32' r='12' fill='none' stroke='%23F4EFE6' stroke-width='4'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="api.js"></script>
 </head>
 <body>
 <div class="wrap">
-  <header class="top">
-    <div class="mark" aria-hidden="true" id="bizMark"></div>
-    <div><h1 id="bizName">Owner admin</h1><p class="muted">Bookings and deposits</p></div>
+  <header class="bar">
+    <div class="emblem" aria-hidden="true" id="bizMark"></div>
+    <div><h1 id="bizName">Owner admin</h1><p id="bizMeta">Bookings and deposits</p></div>
   </header>
   <div id="notice" class="notice hide" role="status" aria-live="polite"></div>
 
   <div id="login" class="card login">
-    <label for="pin" style="margin-top:0">Owner PIN</label>
+    <span class="eyebrow">Owner access</span>
+    <h2 style="font-size:1.35rem">Enter your PIN</h2>
+    <label for="pin">PIN</label>
     <input id="pin" type="password" inputmode="numeric" autocomplete="current-password">
     <div class="err" id="loginErr" role="alert"></div>
     <button class="btn block" id="loginBtn">Sign in</button>
@@ -29,7 +36,7 @@
   <div id="panel" class="hide">
     <div class="card hide" id="rulesCard">
       <b>Booking rules changed</b>
-      <p class="muted small">The services or time slots in config.js differ from the Google Sheet. Sync them so the server accepts the new options.</p>
+      <p class="muted small">The services, hours or capacity in config.js differ from the Google Sheet. Sync them so the server accepts the new options.</p>
       <button class="btn small" id="syncBtn">Sync booking rules to Sheet</button>
     </div>
     <div class="stats" id="stats"></div>
@@ -41,9 +48,11 @@
     </div>
     <div id="list"></div>
     <div class="foot">
-      <a href="index.html" class="link">Back to booking page</a>
-      <button class="btn ghost small" id="refresh">Refresh</button>
-      <button class="btn ghost small hide" id="resetDemo">Reset Demo Data</button>
+      <a href="index.html">Back to booking page</a>
+      <div class="foot-right">
+        <button class="btn ghost small" id="refresh">Refresh</button>
+        <button class="btn ghost small hide" id="resetDemo">Reset Demo Data</button>
+      </div>
     </div>
   </div>
 </div>
@@ -53,8 +62,6 @@
   <div><a class="btn small hide" id="viewerDrive" target="_blank" rel="noopener">Open in Drive</a> <button class="btn small" id="viewerClose">Close</button></div>
 </div>
 
-<script src="config.js"></script>
-<script src="api.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>

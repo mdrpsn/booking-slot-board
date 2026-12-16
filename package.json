@@ -4,7 +4,8 @@
   "description": "Date and time slot booking with GCash/BPI deposit proof. Static site + Google Apps Script.",
   "scripts": {
     "serve": "node tests/serve.js 8765",
-    "test": "node tests/e2e.js"
+    "test": "node tests/backend.test.js && node tests/e2e.js",
+    "test:backend": "node tests/backend.test.js"
   },
   "devDependencies": {
     "playwright": "1.65.2"

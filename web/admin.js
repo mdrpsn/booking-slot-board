@@ -6,7 +6,9 @@
   try { pin = sessionStorage.getItem('booking-pin') || ''; } catch (e) { pin = ''; }
 
   $('bizName').textContent = CFG.BUSINESS.name + ' admin';
-  $('bizMark').textContent = (CFG.BUSINESS.name || '?').trim()[0].toUpperCase();
+  $('bizMark').innerHTML = CFG.LOGO_URL ? '<img src="' + esc(CFG.LOGO_URL) + '" alt="">' : esc((CFG.BUSINESS.name || '?').trim()[0].toUpperCase());
+  $('bizMeta').textContent = 'Bookings and deposits \u00b7 ' + API.capacity() + ' at a time';
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', API.theme.brand);
   document.title = CFG.BUSINESS.name + ' admin';
   if (API.offline) { $('pinHint').textContent = 'Offline demo PIN: ' + (CFG.DEMO_PIN || '1234'); $('resetDemo').classList.remove('hide'); }
 
@@ -17,8 +19,18 @@
     if (kind !== 'busy') noticeTimer = setTimeout(function () { n.className = 'notice hide'; }, 6000);
   }
   function act(action, extra) { return API.call(action, Object.assign({ pin: pin }, extra || {})); }
-  var slotIndex = function (t) { var i = CFG.TIME_SLOTS.indexOf(t); return i < 0 ? 99 : i; };
-  function byWhen(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : slotIndex(a.time) - slotIndex(b.time); }
+  function startOf(b) { var m = Number(b.start); return isFinite(m) && b.start !== '' ? m : (API.toMinutes(b.time) || 0); }
+  function byWhen(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : startOf(a) - startOf(b); }
+  function cap() { return (data && data.rules && Number(data.rules.capacity)) || API.capacity(); }
+  function iv(b) { return { id: b.bookingId, d: b.date, s: startOf(b), m: Number(b.duration) || 60 }; }
+  // Capacity picture for one pending booking: approved bookings and other open requests that overlap it.
+  function overlap(b) {
+    var me = iv(b), end = me.s + me.m;
+    var approved = API.peak(data.bookings.filter(function (x) { return x.status === 'APPROVED'; }).map(iv), b.date, me.s, end, b.bookingId);
+    var others = data.bookings.filter(function (x) { return x.bookingId !== b.bookingId && (x.status === 'PENDING' || x.status === 'SUBMITTED'); })
+      .map(iv).filter(function (x) { return x.d === b.date && x.s < end && me.s < x.s + x.m; }).length;
+    return { approved: approved, others: others };
+  }
 
   async function load() {
     var r = await act('adminList');
@@ -66,8 +78,14 @@
   }
 
   function card(b) {
-    var label = { PENDING: ['hold', 'On hold, no receipt'], SUBMITTED: ['hold', 'Needs review'], APPROVED: ['booked', 'Approved'], REJECTED: ['closed', 'Rejected'] }[b.status] || ['closed', b.status];
-    var extra = b.status === 'PENDING' ? ' &middot; hold ends ' + new Date(b.expiresAt).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', timeZone: CFG.BUSINESS.timezone }) : '';
+    var label = { PENDING: ['hold', 'Awaiting receipt'], SUBMITTED: ['hold', 'Needs review'], APPROVED: ['ok', 'Approved'], REJECTED: ['off', 'Rejected'] }[b.status] || ['off', b.status];
+    var end = API.fmtTime(startOf(b) + (Number(b.duration) || 0)), warn = '';
+    if (b.status === 'PENDING' || b.status === 'SUBMITTED') {
+      var o = overlap(b), c = cap();
+      if (o.approved >= c) warn = '<div class="bk-warn full">Full: ' + o.approved + ' of ' + c + ' spots already approved at this time. Approving is blocked.</div>';
+      else if (o.others) warn = '<div class="bk-warn">' + o.others + ' other request' + (o.others === 1 ? '' : 's') + ' overlap this time. ' + (c - o.approved) + ' of ' + c + ' spots still free.</div>';
+    }
+    var extra = b.status === 'PENDING' ? ' &middot; expires ' + new Date(b.expiresAt).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', timeZone: CFG.BUSINESS.timezone }) : '';
     var btns = '';
     if (b.status === 'PENDING' || b.status === 'SUBMITTED') {
       btns += '<button class="btn small ok" data-a="approve" data-id="' + esc(b.bookingId) + '">Approve</button>' +
@@ -76,12 +94,12 @@
     if (b.status === 'APPROVED') btns += '<button class="btn small" data-a="copy" data-id="' + esc(b.bookingId) + '">Copy Confirmed Message</button>';
     var tel = String(b.mobile).replace(/[^\d+]/g, '');
     return '<div class="bk" data-booking="' + esc(b.bookingId) + '">' +
-      '<div><span class="bk-time">' + esc(b.time) + '</span> <span class="pill ' + label[0] + '">' + label[1] + '</span></div>' +
+      '<div><span class="bk-time">' + esc(b.time) + ' to ' + esc(end) + '</span> <span class="status ' + label[0] + '">' + label[1] + '</span></div>' +
       '<div class="bk-who"><b>' + esc(b.name) + '</b> &middot; <a href="tel:' + esc(tel) + '">' + esc(b.mobile) + '</a></div>' +
       '<div class="muted small bk-who">' + esc(b.service) + ' &middot; deposit ' + API.money(b.deposit) + extra + '</div>' +
       (b.hasProof ? '<button class="bk-thumb" data-a="receipt" data-id="' + esc(b.bookingId) + '" aria-label="View receipt for ' + esc(b.name) + '">View receipt</button>'
         : '<div class="bk-thumb" aria-label="No receipt yet">No receipt</div>') +
-      (btns ? '<div class="bk-actions">' + btns + '</div>' : '') + '</div>';
+      warn + (btns ? '<div class="bk-actions">' + btns + '</div>' : '') + '</div>';
   }
 
   async function getReceipt(id) {
@@ -122,7 +140,7 @@
     }
     if (a === 'approve' && bk.status === 'PENDING' && !confirm('No receipt uploaded yet. Approve anyway?')) return;
     if (a === 'reject' && !confirm('Reject this booking and free ' + bk.time + ' on ' + API.fmtDate(bk.date) + '?')) return;
-    var msg = { approve: ['Approving...', 'Approved. Slot is now Booked.'], reject: ['Rejecting...', 'Rejected. Slot is open again.'] }[a];
+    var msg = { approve: ['Approving...', 'Approved. Booking confirmed.'], reject: ['Rejecting...', 'Rejected. Its spot is free again.'] }[a];
     document.querySelectorAll('#list button[data-a="approve"], #list button[data-a="reject"]').forEach(function (x) { x.disabled = true; });
     notify(msg[0], 'busy');
     var r = await act(a, { bookingId: bk.bookingId });
