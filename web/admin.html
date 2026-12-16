@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Owner admin</title>
+<meta name="theme-color" content="#F7F7F5">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23141413'/%3E%3Ccircle cx='32' cy='32' r='12' fill='none' stroke='%23F7F7F5' stroke-width='5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="mark" aria-hidden="true" id="bizMark"></div>
+    <div><h1 id="bizName">Owner admin</h1><p class="muted">Bookings and deposits</p></div>
+  </header>
+  <div id="notice" class="notice hide" role="status" aria-live="polite"></div>
+
+  <div id="login" class="card login">
+    <label for="pin" style="margin-top:0">Owner PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password">
+    <div class="err" id="loginErr" role="alert"></div>
+    <button class="btn block" id="loginBtn">Sign in</button>
+    <p class="muted small" id="pinHint"></p>
+  </div>
+
+  <div id="panel" class="hide">
+    <div class="card hide" id="rulesCard">
+      <b>Booking rules changed</b>
+      <p class="muted small">The services or time slots in config.js differ from the Google Sheet. Sync them so the server accepts the new options.</p>
+      <button class="btn small" id="syncBtn">Sync booking rules to Sheet</button>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="tabs" role="tablist">
+      <button class="tab" data-tab="pending">Pending<span class="c" id="cPending"></span></button>
+      <button class="tab" data-tab="approved">Approved<span class="c" id="cApproved"></span></button>
+      <button class="tab" data-tab="rejected">Rejected<span class="c" id="cRejected"></span></button>
+      <button class="tab" data-tab="all">All</button>
+    </div>
+    <div id="list"></div>
+    <div class="foot">
+      <a href="index.html" class="link">Back to booking page</a>
+      <button class="btn ghost small" id="refresh">Refresh</button>
+      <button class="btn ghost small hide" id="resetDemo">Reset Demo Data</button>
+    </div>
+  </div>
+</div>
+
+<div class="viewer hide" id="viewer" role="dialog" aria-modal="true" aria-label="Receipt preview">
+  <img id="viewerImg" alt="Deposit receipt screenshot">
+  <div><a class="btn small hide" id="viewerDrive" target="_blank" rel="noopener">Open in Drive</a> <button class="btn small" id="viewerClose">Close</button></div>
+</div>
+
+<script src="config.js"></script>
+<script src="api.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

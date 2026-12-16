@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Book an appointment</title>
+<meta name="theme-color" content="#F7F7F5">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23141413'/%3E%3Ccircle cx='32' cy='32' r='12' fill='none' stroke='%23F7F7F5' stroke-width='5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="mark" aria-hidden="true" id="bizMark"></div>
+    <div>
+      <h1 id="bizName">Loading</h1>
+      <p class="muted" id="bizSub"></p>
+    </div>
+  </header>
+
+  <div class="note hide" id="demoNote">Offline demo: bookings stay in this browser. No real payments.</div>
+
+  <section class="card mine hide" id="myBooking" aria-live="polite"></section>
+
+  <section class="card">
+    <h2><span class="n">1</span>Choose a service</h2>
+    <div class="services" id="services" role="radiogroup" aria-label="Service"></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">2</span>Pick a date</h2>
+    <div class="strip" id="strip" role="radiogroup" aria-label="Date"></div>
+  </section>
+
+  <section class="card">
+    <div class="head-row">
+      <h2><span class="n">3</span>Pick a time</h2>
+      <span class="muted" id="dateLabel"></span>
+    </div>
+    <div class="legend">
+      <span><i class="dot available"></i>Available</span>
+      <span><i class="dot hold"></i>On Hold (15m)</span>
+      <span><i class="dot booked"></i>Booked</span>
+    </div>
+    <div class="slots" id="slots" aria-live="polite"></div>
+    <p class="muted small" id="boardMsg"></p>
+  </section>
+
+  <footer class="foot">
+    <a id="supportLink" class="link" target="_blank" rel="noopener"></a>
+    <a href="admin.html" class="link quiet">Owner login</a>
+  </footer>
+</div>
+
+<div class="backdrop hide" id="backdrop"></div>
+<div class="drawer hide" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+  <div class="drawer-head">
+    <h2 id="drawerTitle">Reserve this slot</h2>
+    <button type="button" class="x" id="drawerClose" aria-label="Close">&times;</button>
+  </div>
+  <div class="summary" id="summary"></div>
+
+  <form id="stepDetails" autocomplete="on" novalidate>
+    <label for="name">Full name</label>
+    <input id="name" name="name" autocomplete="name" required maxlength="60" placeholder="Juana Dela Cruz">
+    <label for="mobile">Mobile or Viber number</label>
+    <input id="mobile" name="mobile" inputmode="tel" autocomplete="tel" placeholder="09XX XXX XXXX" required>
+    <p class="muted small">We only use your number to confirm this booking. It is never shown on the public board.</p>
+    <div class="err" id="detailsErr" role="alert"></div>
+    <button class="btn block" id="reserveBtn">Hold this slot</button>
+  </form>
+
+  <div id="stepPay" class="hide">
+    <div class="timer" id="timerBox">Slot held for you: <b id="countdown">15:00</b></div>
+    <div class="due">
+      <div><span class="muted small">Deposit to send now</span><b id="dueAmount"></b></div>
+      <div class="muted small" id="balanceNote"></div>
+    </div>
+    <div id="payMethods"></div>
+    <div class="qr hide" id="qrBox"><img id="qrImg" alt="QR Ph code for the deposit"><p class="muted small">Scan with GCash, Maya or your bank app.</p></div>
+    <label for="proof">Upload your receipt screenshot</label>
+    <input id="proof" type="file" accept="image/*">
+    <div class="err" id="payErr" role="alert"></div>
+    <button type="button" class="btn block" id="sendProof">Submit receipt</button>
+    <p class="muted small center">Booking ref <b id="payRef"></b>. This page remembers your booking.</p>
+  </div>
+
+  <div id="stepDone" class="hide center">
+    <div class="check" aria-hidden="true">&#10003;</div>
+    <h3>Receipt received</h3>
+    <p class="muted">Your slot is on hold while we check the deposit. We will message you on Messenger or Viber once it is confirmed.</p>
+    <p class="small">Booking ref <b id="doneRef"></b></p>
+    <button type="button" class="btn block" id="doneBtn">Done</button>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

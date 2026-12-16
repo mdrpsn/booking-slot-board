@@ -1,0 +1,12 @@
+{
+  "name": "booking-slot-board",
+  "private": true,
+  "description": "Date and time slot booking with GCash/BPI deposit proof. Static site + Google Apps Script.",
+  "scripts": {
+    "serve": "node tests/serve.js 8765",
+    "test": "node tests/e2e.js"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

@@ -1,0 +1,6 @@
+node_modules/
+test-results/
+*.png
+
+# keep README screenshots
+!docs/screenshots/*.png
