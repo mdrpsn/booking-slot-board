@@ -1,13 +1,15 @@
 // End-to-end test of the offline demo over local HTTP, at phone (390x844) and desktop (1280x800).
-// Usage: npm test   (needs `npm install`; uses Playwright's bundled Chromium, or set CHROME=/path/to/chrome)
+// Usage: npm test   (or BASE_URL=https://your-site npm test to check a deployed copy; needs `npm install`; uses Playwright's bundled Chromium, or set CHROME=/path/to/chrome)
 const path = require('path');
 const { chromium } = require('playwright');
 const { start } = require('./serve');
 
 const PORT = Number(process.env.PORT) || 8765;
-const BASE = 'http://127.0.0.1:' + PORT;
+const REMOTE = process.env.BASE_URL ? process.env.BASE_URL.replace(/\/$/, '') : '';
+const BASE = REMOTE || 'http://127.0.0.1:' + PORT;
 const SHOTS = path.join(__dirname, '..', 'docs', 'screenshots');
 let failures = 0;
+const shot = (p, name) => (REMOTE ? null : p.screenshot({ path: path.join(SHOTS, name) })); // only local runs refresh README images
 const assert = (cond, msg) => { if (cond) console.log('  ok    ' + msg); else { failures++; console.log('  FAIL  ' + msg); } };
 
 async function receiptImage(browser) { // a realistic-looking test receipt, rendered to PNG
@@ -46,8 +48,8 @@ async function run(browser, label, viewport, mobile, receipt) {
   assert(vals0.filter((v) => v === 'BOOKED').length === 4 && vals0.filter((v) => v === 'REVIEW').length === 1, 'demo seeded with 4 booked + 1 pending review: ' + JSON.stringify(vals0));
   assert(await page.locator('.day').count() === 7, '7-day date strip rendered');
   assert(await page.locator('.svc').count() === 3, '3 services rendered with deposits');
-  if (mobile) await page.screenshot({ path: path.join(SHOTS, 'mobile-board.png') });
-  else await page.screenshot({ path: path.join(SHOTS, 'desktop-board.png') });
+  if (mobile) await shot(page, 'mobile-board.png');
+  else await shot(page, 'desktop-board.png');
   let o = await overflow(page);
   assert(o.sw <= o.cw, 'no horizontal overflow on board (scrollWidth ' + o.sw + ' <= clientWidth ' + o.cw + ')');
 
@@ -75,7 +77,7 @@ async function run(browser, label, viewport, mobile, receipt) {
   assert((await page.locator('[data-copy]').first().textContent()) === 'Copied', 'Copy button confirms with "Copied"');
   o = await overflow(page);
   assert(o.sw <= o.cw, 'no horizontal overflow with the drawer open (' + o.sw + ' <= ' + o.cw + ')');
-  if (mobile) await page.screenshot({ path: path.join(SHOTS, 'mobile-drawer.png') });
+  if (mobile) await shot(page, 'mobile-drawer.png');
 
   await page.setInputFiles('#proof', { name: 'receipt.png', mimeType: 'image/png', buffer: receipt });
   await page.click('#sendProof');
@@ -103,9 +105,9 @@ async function run(browser, label, viewport, mobile, receipt) {
   await admin.waitForSelector('#viewer:not(.hide)');
   const nat = await admin.evaluate(() => { const i = document.getElementById('viewerImg'); return i.complete ? i.naturalWidth : -1; });
   assert(nat > 0, 'receipt preview opens with the uploaded image (width ' + nat + 'px)');
-  if (mobile) await admin.screenshot({ path: path.join(SHOTS, 'mobile-receipt.png') });
+  if (mobile) await shot(admin, 'mobile-receipt.png');
   await admin.click('#viewerClose');
-  if (mobile) await admin.screenshot({ path: path.join(SHOTS, 'mobile-admin.png') });
+  if (mobile) await shot(admin, 'mobile-admin.png');
   o = await overflow(admin);
   assert(o.sw <= o.cw, 'no horizontal overflow on admin (' + o.sw + ' <= ' + o.cw + ')');
 
@@ -117,7 +119,7 @@ async function run(browser, label, viewport, mobile, receipt) {
   const expected = 'Hi Maria, your booking at Solana Studio on ' + longDate + ' at ' + time + ' for Gel Manicure and Pedicure is confirmed. Deposit received. See you then!';
   const copied = await admin.evaluate(() => navigator.clipboard.readText());
   assert(copied === expected, 'Copy Confirmed Message: "' + copied + '"');
-  if (!mobile) await admin.screenshot({ path: path.join(SHOTS, 'desktop-admin.png') });
+  if (!mobile) await shot(admin, 'desktop-admin.png');
 
   // ---- public grid shows Booked, zero PII
   await page.bringToFront();
@@ -196,7 +198,8 @@ async function run(browser, label, viewport, mobile, receipt) {
 }
 
 (async () => {
-  const server = await start(PORT);
+  const server = REMOTE ? null : await start(PORT);
+  console.log('Testing ' + BASE);
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
   try {
     const receipt = await receiptImage(browser);
@@ -205,7 +208,7 @@ async function run(browser, label, viewport, mobile, receipt) {
   } catch (e) {
     failures++; console.log('  FAIL  crashed: ' + (e && e.stack || e));
   } finally {
-    await browser.close(); server.close();
+    await browser.close(); if (server) server.close();
   }
   console.log('\n' + (failures ? failures + ' check(s) FAILED' : 'All checks passed'));
   process.exit(failures ? 1 : 0);

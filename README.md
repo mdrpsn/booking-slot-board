@@ -7,6 +7,9 @@ and copies a ready-made confirmation message for Messenger or Viber.
 
 No framework, no paid server: a static site (Cloudflare Pages), Google Apps Script and a Google Sheet.
 
+**Live demo:** https://booking-slot-board.pages.dev (owner admin at `/admin.html`, demo PIN 1234). It runs in offline demo
+mode, so bookings stay in your own browser.
+
 The demo brand is **Solana Studio**, a made-up salon. Every name, number and receipt in the demo is fictional.
 
 | Booking page | Deposit step | Owner admin | Receipt check |
@@ -125,6 +128,8 @@ Pending, sign in to admin (wrong PIN first), preview the receipt, approve, copy 
 grid shows Booked with no names, numbers or receipts in the page or the board data, reject a booking, race two
 customers for one slot, retry a reserve with the same token, expire a hold, reset the demo, and fail on any
 console error or horizontal scroll.
+
+To run the same checks against a deployed copy: `BASE_URL=https://your-project.pages.dev npm test`.
 
 `Code.gs` only runs inside Google, so its rules are mirrored in the offline backend in `api.js` and tested there.
 Do the dry run above after every deploy.
